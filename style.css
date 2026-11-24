@@ -159,6 +159,7 @@ a { color: inherit; text-decoration: none; }
 .partners-logos a:hover img { transform: translateY(-2px); }
 .partner-stack { display: flex; flex-direction: column; gap: 6px; width: 190px; }
 .partners-logos .partner-stack img { width: 100%; height: auto; max-height: none; }
+.partners-logos .partner-imsi { max-height: 49px; }
 .partners-label { text-align: center; font-size: var(--fs-body); font-weight: 600; color: var(--tx); letter-spacing: .1em; text-transform: uppercase; margin-bottom: 32px; }
 
 /* PEOPLE - PI CARD */
