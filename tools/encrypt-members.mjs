@@ -54,6 +54,7 @@ const CONTENT_START = '<!-- ===== CONTENT START: edit the page below this line =
 const CONTENT_END = '<!-- ===== CONTENT END: edit the page above this line ===== -->';
 const RESOURCES_SLOT = '<div data-resources></div>';
 const RESOURCES_END = '<!--/data-resources-->';
+const RESOURCES_BLOCK = new RegExp(`<div data-resources>[\\s\\S]*?</div>${RESOURCES_END}`); // the filled-in hub cards
 
 const PAGE_NAME = /^members(-[a-z0-9-]+)?\.html$/; // keeps output from overwriting public pages
 const ITERATIONS = 600000;
@@ -119,9 +120,12 @@ function askHidden(prompt) {
 }
 
 async function getPassword() {
-  if (process.env.MEMBERS_PASSWORD) return process.env.MEMBERS_PASSWORD;
-  const pw = await askHidden('Members password: ');
-  if ((await askHidden('Repeat password:  ')) !== pw) throw new Error('The two passwords did not match. Nothing was changed; run the command again.');
+  const fromEnv = process.env.MEMBERS_PASSWORD;
+  const pw = fromEnv || await askHidden('Members password: ');
+  if (pw.length < MIN_PASSWORD_LENGTH) throw new Error(`Use at least ${MIN_PASSWORD_LENGTH} characters. Nothing was changed.`);
+  if (!fromEnv && (await askHidden('Repeat password:  ')) !== pw) {
+    throw new Error('The two passwords did not match. Nothing was changed; run the command again.');
+  }
   return pw;
 }
 
@@ -167,9 +171,8 @@ async function inlineImages(html, pageName) {
 function readContent(name, text) {
   const starts = text.split(CONTENT_START).length - 1;
   const ends = text.split(CONTENT_END).length - 1;
-  if (starts === 1 && ends === 1 && text.indexOf(CONTENT_START) < text.indexOf(CONTENT_END)) {
-    return text.slice(text.indexOf(CONTENT_START) + CONTENT_START.length, text.indexOf(CONTENT_END)).trim();
-  }
+  const from = text.indexOf(CONTENT_START), to = text.indexOf(CONTENT_END);
+  if (starts === 1 && ends === 1 && from < to) return text.slice(from + CONTENT_START.length, to).trim();
   if (starts === 0 && ends === 0 && !/<body[\s>]/i.test(text)) {
     return text.replace(/^\s*<!--[\s\S]*?-->\s*/, '').trim(); // new page: content only (drop a leading note)
   }
@@ -181,7 +184,7 @@ function readContent(name, text) {
 function normalise(content) {
   return content
     .replace(/<i data-icon="([a-z]+)">[\s\S]*?<\/i>/g, '<i data-icon="$1"></i>')
-    .replace(new RegExp(`<div data-resources>[\\s\\S]*?</div>${RESOURCES_END}`), RESOURCES_SLOT);
+    .replace(RESOURCES_BLOCK, RESOURCES_SLOT);
 }
 
 /** Find where a page sits in nav.json: its item, its group, and its parent item if any. */
@@ -202,8 +205,9 @@ function addHeadingIds(content) {
   const toc = [];
   const used = new Set();
   const out = content.replace(new RegExp(`<${level}(?: id="[^"]*")?>([\\s\\S]*?)</${level}>`, 'g'), (_, inner) => {
-    let id = slugify(inner) || 'section';
-    while (used.has(id)) id += '-2';
+    const base = slugify(inner) || 'section';
+    let id = base;
+    for (let n = 2; used.has(id); n++) id = `${base}-${n}`;
     used.add(id);
     toc.push({ id, text: inner.replace(/<[^>]+>/g, '').trim() });
     return `<${level} id="${id}">${inner}</${level}>`;
@@ -211,11 +215,12 @@ function addHeadingIds(content) {
   return { content: out, toc: toc.length >= 2 ? toc : [] };
 }
 
+/** One resource card: a link to a written page, or a grey "Coming soon" box. */
 function card(item) {
-  const soon = !item.page;
-  const badge = soon ? '<em class="mh-badge">Coming soon</em>' : item.status === 'draft' ? '<em class="mh-badge">In progress</em>' : '';
-  const body = `<strong>${esc(item.title)}</strong>${item.desc ? `<span>${esc(item.desc)}</span>` : ''}${badge}`;
-  return soon ? `<div class="mh-res is-soon">${body}</div>` : `<a class="mh-res" href="${item.page}">${body}</a>`;
+  const label = !item.page ? 'Coming soon' : item.status === 'draft' ? 'In progress' : '';
+  const body = `<strong>${esc(item.title)}</strong>${item.desc ? `<span>${esc(item.desc)}</span>` : ''}`
+    + (label ? `<em class="mh-badge">${label}</em>` : '');
+  return item.page ? `<a class="mh-res" href="${item.page}">${body}</a>` : `<div class="mh-res is-soon">${body}</div>`;
 }
 
 /** Cards for a list of items: pages that exist first, "Coming soon" ones last (nav.json order otherwise). */
@@ -223,6 +228,7 @@ function cards(items) {
   return [...items.filter((it) => it.page), ...items.filter((it) => !it.page)].map(card).join('');
 }
 
+/** The hub's resource sections, one per nav.json group. */
 function hubResources(nav) {
   const groups = nav.groups.map((g) => `
 <section class="mh-group">
@@ -245,6 +251,7 @@ function decorate(nav, name, content) {
 
 /* ---------- page layout (inside the encrypted content) ---------- */
 
+/** Sidebar: written pages from nav.json, with the current page's "On this page" list. */
 function renderSidebar(nav, page, toc) {
   const link = (it, cls = '') => {
     const here = it.page === page;
@@ -354,27 +361,36 @@ function extract(html, tag) {
 /** The site's head, nav and footer from index.html, adjusted for the members pages. */
 function siteParts(template) {
   return {
-    head: template.match(/<head>[\s\S]*?<\/head>/)[0]
+    head: extract(template, 'head')
       .replace(/<title>[\s\S]*?<\/title>/, '<title>Lab Members — UCI Rehabilitation and Augmentation Lab</title>')
       .replace(/<meta name="description"[^>]*>\n?/, '')
       .replace('<meta charset="UTF-8">', '<meta charset="UTF-8">\n<meta name="robots" content="noindex, nofollow">'),
-    nav: extract(template, 'nav').replace(' class="active"', ''),
+    nav: extract(template, 'nav').replace(' class="active"', '').replace('class="nav-members"', 'class="nav-members active"'),
     footer: extract(template, 'footer'),
   };
 }
 
-/** The public, encrypted page. Titles stay generic so page names are hidden without the password. */
-function encryptedShell(template, payload) {
-  const { head, nav, footer } = siteParts(template);
-  return `<!DOCTYPE html>
+/** The "Lab Members" banner under the site menu. */
+const banner = (subtitle, extra = '') =>
+  `<div class="page-hdr page-hdr-members"><div class="page-hdr-in"><h1>Lab Members</h1><p>${subtitle}</p>${extra}</div></div>`;
+
+/** A complete page: the site's head, then the given body parts in order. */
+const documentHtml = (head, ...body) => `<!DOCTYPE html>
 <html lang="en">
 ${head}
 <body>
-<!-- GENERATED by tools/encrypt-members.mjs — do not edit by hand. Edit the page of the same name in members-src/ and rerun the script. -->
-${nav}
-<div class="page-hdr page-hdr-members"><div class="page-hdr-in"><h1>Lab Members</h1><p>Internal resources for the RAL team.</p>
-<button id="members-lock" class="members-lock" type="button" hidden>Lock</button></div></div>
-<section class="sec" id="members-gate" hidden><div class="wrap">
+${body.join('\n')}
+</body>
+</html>
+`;
+
+/** The public, encrypted page. Titles stay generic so page names are hidden without the password. */
+function encryptedShell(site, payload) {
+  return documentHtml(site.head,
+    '<!-- GENERATED by tools/encrypt-members.mjs — do not edit by hand. Edit the page of the same name in members-src/ and rerun the script. -->',
+    site.nav,
+    banner('Internal resources for the RAL team.', '\n<button id="members-lock" class="members-lock" type="button" hidden>Lock</button>'),
+    `<section class="sec" id="members-gate" hidden><div class="wrap">
   <form class="members-form">
     <label for="members-pw">Enter the lab password to continue.</label>
     <div class="members-row">
@@ -384,50 +400,35 @@ ${nav}
     <p id="members-msg" class="members-msg" role="status"></p>
   </form>
 </div></section>
-<div id="members-content" hidden></div>
-${footer}
-<script type="application/json" id="members-data">${JSON.stringify(payload)}</script>
-<script>${BROWSER_SCRIPT}</script>
-</body>
-</html>
-`;
+<div id="members-content" hidden></div>`,
+    site.footer,
+    `<script type="application/json" id="members-data">${JSON.stringify(payload)}</script>
+<script>${BROWSER_SCRIPT}</script>`);
 }
 
 /** The private, editable page in members-src/: viewable on its own, content between the markers.
  *  Site files load from the _site/ copies; links to public pages point up to the site folder. */
-function editableShell(template, open, content, close) {
-  const { head, nav, footer } = siteParts(template);
+function editableShell(site, page) {
   const local = (html) => html
     .replace(/<!-- Google Analytics -->\s*<script[\s\S]*?<\/script>\s*<script>[\s\S]*?<\/script>\s*/, '') // no tracking of local views
     .replace(/(href|src)="(style\.css|images\/)/g, `$1="${SITE_COPY}/$2`)
     .replace(/href="(?!https?:|#|data:|mailto:|tel:|members|_site\/)([^"]+\.html)"/g, 'href="../$1"');
-  return `<!DOCTYPE html>
-<html lang="en">
-${local(head)}
-<body>
-<!-- PRIVATE members page (never committed). Edit only between the CONTENT START and CONTENT END
-     lines; everything else is rebuilt by: node tools/encrypt-members.mjs (--preview or --watch). -->
-${local(nav)}
-<div class="page-hdr page-hdr-members"><div class="page-hdr-in"><h1>Lab Members</h1><p>Private copy on this computer: not encrypted.</p></div></div>
-${open}
-${CONTENT_START}
-${content}
-${CONTENT_END}
-${close}
-${local(footer)}
-</body>
-</html>
-`;
+  return documentHtml(local(site.head),
+    `<!-- PRIVATE members page (never committed). Edit only between the CONTENT START and CONTENT END
+     lines; everything else is rebuilt by: node tools/encrypt-members.mjs (--preview or --watch). -->`,
+    local(site.nav),
+    banner('Private copy on this computer: not encrypted.'),
+    page.open, CONTENT_START, page.content, CONTENT_END, page.close,
+    local(site.footer));
 }
 
 /* ---------- build ---------- */
 
 /** Copy style.css and the site images the pages use into members-src/_site/, so the
  *  pages display there (HTML viewers may only load files from the page's own folder). */
-async function copySiteFiles(template) {
-  const { head, nav, footer } = siteParts(template);
+async function copySiteFiles(site) {
   const css = await readFile(join(ROOT, 'style.css'), 'utf8');
-  const assets = new Set([...[head, nav, footer, css].join('\n').matchAll(/(images\/[^"')?\s]+)/g)].map((m) => m[1]));
+  const assets = new Set([...[site.head, site.nav, site.footer, css].join('\n').matchAll(/(images\/[^"')?\s]+)/g)].map((m) => m[1]));
   const dest = join(SRC_DIR, SITE_COPY);
   await mkdir(join(dest, 'images'), { recursive: true });
   await writeFile(join(dest, 'style.css'), `/* COPY of the site's style.css, refreshed by tools/encrypt-members.mjs. Edit ../../style.css instead. */\n${css}`);
@@ -451,7 +452,7 @@ async function refreshPages() {
   for (const item of navItems) {
     if (item.page && !sources.includes(item.page)) console.warn(`Warning: nav.json links to ${item.page}, which has no source file.`);
   }
-  const template = await readFile(TEMPLATE, 'utf8');
+  const site = siteParts(await readFile(TEMPLATE, 'utf8'));
 
   const pages = [];
   for (const name of sources) {
@@ -461,12 +462,12 @@ async function refreshPages() {
     pages.push({ name, text, content, open, close });
   }
 
-  await copySiteFiles(template);
+  await copySiteFiles(site);
   for (const p of pages) {
-    const html = editableShell(template, p.open, p.content, p.close);
+    const html = editableShell(site, p);
     if (html !== p.text) await writeFile(join(SRC_DIR, p.name), html); // only touch files that changed
   }
-  return { pages, template };
+  return { pages, site };
 }
 
 /** Fingerprint of the files the pages depend on. Polling, because file-change events are
@@ -483,8 +484,9 @@ async function watch() {
   await refreshPages();
   console.log('Pages in members-src/ are up to date. Watching for changes; press Ctrl+C to stop.');
   let last = await inputsSignature();
-  setInterval(async () => {
-    if ((await inputsSignature()) === last) return;
+  for (;;) {
+    await new Promise((r) => setTimeout(r, 1000));
+    if ((await inputsSignature()) === last) continue;
     try {
       await refreshPages();
       console.log(`Updated pages (${new Date().toLocaleTimeString()})`);
@@ -492,27 +494,26 @@ async function watch() {
       console.error(`Not updated: ${err.message}`); // e.g. nav.json mid-edit; fixed on next save
     }
     last = await inputsSignature(); // include our own writes, so they don't trigger another round
-  }, 1000);
+  }
 }
 
 async function main() {
   if (process.argv.includes('--watch')) return watch();
 
-  const { pages, template } = await refreshPages();
+  const { pages, site } = await refreshPages();
   if (process.argv.includes('--preview')) {
     console.log('Pages in members-src/ are up to date. Open any of them to view it.');
     return;
   }
 
   const password = await getPassword();
-  if (password.length < MIN_PASSWORD_LENGTH) throw new Error(`Use at least ${MIN_PASSWORD_LENGTH} characters.`);
   const salt = crypto.getRandomValues(new Uint8Array(16));
   const key = await deriveKey(password, salt);
   for (const p of pages) {
     // Notes left in comments stay private: they are not included in the published page.
     const body = `${p.open}\n${p.content.replace(/<!--[\s\S]*?-->/g, '')}\n${p.close}`;
     const payload = await encryptPage(await inlineImages(body, p.name), key, salt);
-    await writeFile(join(ROOT, p.name), encryptedShell(template, payload));
+    await writeFile(join(ROOT, p.name), encryptedShell(site, payload));
   }
   console.log(`Encrypted ${pages.length} pages.`);
 
@@ -521,7 +522,7 @@ async function main() {
   const stale = (await readdir(ROOT)).filter((f) => PAGE_NAME.test(f) && !names.includes(f));
   if (stale.length) console.warn(`No source for (delete these from the site if no longer needed): ${stale.join(', ')}`);
 
-  console.log('Done. Review the pages locally, then commit and push all members*.html files.');
+  console.log('Done. Check a page in your browser, then commit and push all members*.html files.');
 }
 
 main().catch((err) => { console.error(`Error: ${err.message}`); process.exit(1); });

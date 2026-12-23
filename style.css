@@ -40,7 +40,7 @@ a { color: inherit; text-decoration: none; }
 }
 .nav-brand { font-size: var(--fs-small); font-weight: 700; color: var(--blue); }
 .nav-brand img { display: block; height: 44px; width: auto; }
-.nav-links { display: flex; gap: 28px; list-style: none; }
+.nav-links { display: flex; align-items: center; gap: 28px; list-style: none; }
 .nav-links a {
   font-size: var(--fs-small); font-weight: 500; color: var(--mt);
   padding-bottom: 3px; border-bottom: 2px solid transparent;
@@ -48,6 +48,10 @@ a { color: inherit; text-decoration: none; }
 }
 .nav-links a:hover { color: var(--blue); }
 .nav-links a.active { color: var(--blue); border-bottom-color: var(--gold); }
+/* "Members" menu item: outlined pill with a lock, so the password-protected area reads as internal */
+.nav-links a.nav-members { display: inline-flex; align-items: center; gap: 6px; color: var(--blue); font-weight: 600; border: 1.5px solid var(--blue); border-radius: 999px; padding: 3px 12px; transition: background .15s, color .15s; }
+.nav-links a.nav-members:hover, .nav-links a.nav-members.active { background: var(--blue); color: #fff; border-color: var(--blue); }
+.nav-lock { width: 14px; height: 14px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
 
 /* PAGE HEADER */
 .page-hdr { background: linear-gradient(90deg, rgba(0,20,60,.65) 0%, rgba(0,20,60,.35) 45%, rgba(0,20,60,0) 75%), url('images/page-header-background.png') center/cover no-repeat var(--blue-dk); padding: 64px 48px 52px; }
